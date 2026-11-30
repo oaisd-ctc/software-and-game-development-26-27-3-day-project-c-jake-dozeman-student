@@ -1,0 +1,12 @@
+schema: "classroom50/repo-config/v1"
+classroom: "software-and-game-development-26-27"
+assignment: "3-day-project-c"
+owner:
+  username: "Jake-Dozeman-Student"
+  id: 321835236
+  accepted_at: "2026-11-30T15:04:43Z"
+source:
+  owner: "oaisd-ctc"
+  owner_id: 106402913
+  repo: "3-day-project-c"
+  branch: "main"
