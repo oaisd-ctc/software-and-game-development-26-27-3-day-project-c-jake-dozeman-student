@@ -5,10 +5,12 @@
         Console.WriteLine("Hello, and welcome to C# Battleship.");
     }
 
-    void PlaceBoats()
+    static void PlaceBoats()
     {
-        Console.WriteLine("PLAYER 1 - Which boat would you like to place first?");
+        string[,] p1Board = new string[10, 10];
+        string[,] p2Board = new string[10, 10];
 
         
+
     }
 }
