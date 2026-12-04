@@ -3,7 +3,7 @@
 public class Program
 {
     const int Size = 10;
-    static readonly (string name, int length)[] Fleet = { ("Carrier", 5), ("Battleship", 4), ("Cruiser", 3), ("Submarine", 3), ("Destroyer", 2) };
+    static readonly (string name, int length)[] Fleet = { ("Carrier", 5), ("Battleship", 4), ("Cruiser", 3), ("Submarine", 3), ("Destroyer", 2), ("The Luyk Boat", 5), ("The Reid Boat", 5) };
 
     public static void Main()
     {
@@ -14,7 +14,10 @@ public class Program
         for (int turn = 0; ; )
         {
             Player enemy = players[1 - turn];
-            Console.Clear(); Console.WriteLine($"Player {turn + 1}'s turn. Enter a coordinate from A1 to J10.");
+            Console.Clear();
+            Console.WriteLine($"Player {turn + 1}'s turn.");
+            PrintTurnBoards(players[turn], enemy);
+            Console.WriteLine("Enter a coordinate from A1 to J10.");
             Coordinate shot = ReadShot(enemy.Board); shot.SetIsHit(true);
             Boat? boat = FindBoat(enemy, shot);
             // A shot that hits no boat spends the turn and continues with the other player.
@@ -38,8 +41,40 @@ public class Program
                 Console.WriteLine("Press Enter to exit."); Console.ReadLine();
                 break;
             }
-            // Otherwise, the same player gets another shot.
-            Console.WriteLine("Press Enter to fire again."); Console.ReadLine();
+            // A hit spends the player's turn just like a miss, with no bonus turn.
+            Console.WriteLine("Press Enter to pass the turn."); Console.ReadLine();
+            turn = 1 - turn;
+        }
+    }
+
+    static void PrintTurnBoards(Player player, Player opponent)
+    {
+        Console.WriteLine("\nYour board:");
+        PrintBoard(player, showShips: true);
+        Console.WriteLine("\nOpponent's board (ships hidden):");
+        PrintBoard(opponent, showShips: false);
+        Console.WriteLine("Legend: # = your unhit ship, X = hit ship, O = missed shot, . = unknown");
+    }
+
+    static void PrintBoard(Player player, bool showShips)
+    {
+        Console.Write("   ");
+        for (int col = 1; col <= Size; col++) Console.Write($"{col,2} ");
+        Console.WriteLine();
+
+        for (int row = 0; row < Size; row++)
+        {
+            Console.Write($"{(char)('A' + row)}  ");
+            for (int col = 0; col < Size; col++)
+            {
+                Coordinate cell = player.Board[row, col];
+                Boat? boat = FindBoat(player, cell);
+                string symbol = cell.GetIsHit()
+                    ? boat == null ? "O" : "X"
+                    : showShips && boat != null ? "#" : ".";
+                Console.Write($" {symbol} ");
+            }
+            Console.WriteLine();
         }
     }
 
@@ -82,31 +117,45 @@ public class Program
         var occupied = new bool[Size, Size];
         foreach (var (name, length) in Fleet)
         {
+            bool isLuykBoat = name == "The Luyk Boat";
+            bool isReidBoat = name == "The Reid Boat";
+            bool isSpecialBoat = isLuykBoat || isReidBoat;
             // Retry this boat's placement until it passes input, bounds, and overlap checks.
             while (true)
             {
                 PrintPlacementBoard(occupied);
                 Console.WriteLine($"Place the {name} (length {length}).");
-                Console.Write("Enter its starting coordinate and direction (for example, A1 H or A1 V): ");
+                Console.Write(isSpecialBoat
+                    ? $"Enter the top-left coordinate of its bounding box and the direction {(isReidBoat ? "it points" : "its opening faces")} (U/D/L/R): "
+                    : "Enter its starting coordinate and direction (for example, A1 H or A1 V): ");
                 string[] parts = (Console.ReadLine() ?? "").Trim().ToUpperInvariant()
                     .Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-                // Reject anything other than one coordinate and a valid H/V direction.
+                bool validDirection = parts.Length == 2 &&
+                    (isSpecialBoat
+                        ? parts[1] == "U" || parts[1] == "D" || parts[1] == "L" || parts[1] == "R"
+                        : parts[1] == "H" || parts[1] == "V");
+                // Reject anything other than one coordinate and a valid direction for this boat.
                 if (parts.Length != 2 || !TryParseCoordinate(parts[0], out int row, out int col) ||
-                    (parts[1] != "H" && parts[1] != "V"))
+                    !validDirection)
                 {
-                    Console.WriteLine("Invalid placement. Enter a coordinate from A1 to J10, then H or V.");
+                    Console.WriteLine(isSpecialBoat
+                        ? "Invalid placement. Enter a coordinate from A1 to J10, then U, D, L, or R."
+                        : "Invalid placement. Enter a coordinate from A1 to J10, then H or V.");
                     Console.WriteLine("Press Enter to try again.");
                     Console.ReadLine();
                     Console.Clear();
                     continue;
                 }
 
-                // Vertical placements advance rows; horizontal placements advance columns.
-                int dr = parts[1] == "V" ? 1 : 0;
-                int dc = parts[1] == "H" ? 1 : 0;
-                // Reject a placement whose final cell would fall outside the board.
-                if (row + (length - 1) * dr >= Size || col + (length - 1) * dc >= Size)
+                (int row, int col)[] offsets = GetPlacementOffsets(length, parts[1], isLuykBoat, isReidBoat);
+                bool outOfBounds = false;
+                foreach (var (rowOffset, colOffset) in offsets)
+                    if (row + rowOffset < 0 || row + rowOffset >= Size ||
+                        col + colOffset < 0 || col + colOffset >= Size)
+                        outOfBounds = true;
+                // Reject any placement with a cell outside the board.
+                if (outOfBounds)
                 {
                     Console.WriteLine("That boat would extend beyond the edge of the board.");
                     Console.WriteLine("Press Enter to try again.");
@@ -116,9 +165,9 @@ public class Program
                 }
 
                 bool overlaps = false;
-                for (int i = 0; i < length; i++)
+                foreach (var (rowOffset, colOffset) in offsets)
                     // Any occupied cell makes the entire proposed placement invalid.
-                    if (occupied[row + i * dr, col + i * dc]) overlaps = true;
+                    if (occupied[row + rowOffset, col + colOffset]) overlaps = true;
                 // Retry instead of placing a boat on top of an existing one.
                 if (overlaps)
                 {
@@ -130,11 +179,13 @@ public class Program
                 }
 
                 // Mark each cell occupied and store the matching board coordinates on the boat.
-                var cells = new Coordinate[length];
-                for (int i = 0; i < length; i++)
+                var cells = new Coordinate[offsets.Length];
+                for (int i = 0; i < offsets.Length; i++)
                 {
-                    occupied[row + i * dr, col + i * dc] = true;
-                    cells[i] = p.Board[row + i * dr, col + i * dc];
+                    int cellRow = row + offsets[i].row;
+                    int cellCol = col + offsets[i].col;
+                    occupied[cellRow, cellCol] = true;
+                    cells[i] = p.Board[cellRow, cellCol];
                 }
                 p.Boats.Add(new Boat(name, length, 0, cells));
                 Console.Clear();
@@ -151,6 +202,40 @@ public class Program
             Console.WriteLine("Press Enter to pass the device to the next player.");
             Console.ReadLine();
         }
+    }
+
+    static (int row, int col)[] GetPlacementOffsets(int length, string direction, bool isLuykBoat, bool isReidBoat)
+    {
+        if (isLuykBoat)
+        {
+            // The original Luyk Boat is a five-cell U shape.
+            return direction switch
+            {
+                "U" => new[] { (0, 0), (0, 2), (1, 0), (1, 1), (1, 2) },
+                "D" => new[] { (0, 0), (0, 1), (0, 2), (1, 0), (1, 2) },
+                "R" => new[] { (0, 0), (0, 1), (1, 0), (2, 0), (2, 1) },
+                "L" => new[] { (0, 0), (0, 1), (1, 1), (2, 0), (2, 1) },
+                _ => throw new ArgumentOutOfRangeException(nameof(direction))
+            };
+        }
+
+        if (isReidBoat)
+        {
+            // The Reid Boat is a five-cell T: a three-cell bar and a centered two-cell stem.
+            return direction switch
+            {
+                "U" => new[] { (0, 0), (0, 1), (0, 2), (1, 1), (2, 1) },
+                "D" => new[] { (0, 1), (1, 1), (2, 0), (2, 1), (2, 2) },
+                "L" => new[] { (0, 2), (1, 0), (1, 1), (1, 2), (2, 2) },
+                "R" => new[] { (0, 0), (1, 0), (1, 1), (1, 2), (2, 0) },
+                _ => throw new ArgumentOutOfRangeException(nameof(direction))
+            };
+        }
+
+        var offsets = new (int row, int col)[length];
+        for (int i = 0; i < length; i++)
+            offsets[i] = direction == "V" ? (i, 0) : (0, i);
+        return offsets;
     }
 
     static void PrintPlacementBoard(bool[,] occupied)
